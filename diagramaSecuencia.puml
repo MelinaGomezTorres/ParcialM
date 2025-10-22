@@ -1,0 +1,244 @@
+@startuml diagramaSecuencia
+title Diagrama de Secuencia - Sistema fORESTACION\nFlujo Principal de Operaciones
+
+scale 1.1
+hide footbox
+skinparam defaultFontName Monospaced
+skinparam ParticipantPadding 20
+skinparam BoxPadding 10
+skinparam SequenceMessageAlign center
+skinparam ArrowThickness 1
+skinparam LifelineStrategy solid
+skinparam NoteBackgroundColor #FFFFEE
+
+
+actor Usuario
+participant "Main" as Main
+participant ":TierraService" as TierraServ
+participant ":PlantacionService" as PlantServ
+participant ":CultivoServiceRegistry" as Registry
+participant ":PinoService" as PinoServ
+participant ":OlivoService" as OlivoServ
+participant ":LechugaService" as LechServ
+participant ":ZanahoriaService" as ZanaServ
+participant ":Tierra" as Tierra
+participant ":Plantacion" as Plantacion
+participant ":RegistroForestal" as Registro
+participant ":TrabajadorService" as TrabServ
+participant ":Trabajador" as Trabajador
+participant ":RegistroForestalService" as RegServ
+participant ":TemperaturaReaderTask" as TempTask
+participant ":HumedadReaderTask" as HumTask
+participant ":ControlRiegoTask" as ControlTask
+
+autonumber
+
+
+group #LightBlue Inicialización de Servicios
+  Usuario -> Main: ejecutar programa
+  activate Main
+
+  Main -> Registry: new CultivoServiceRegistry()
+  activate Registry
+  note right of Registry
+    Registry Pattern\n(handlers por tipo)\n- absorber_agua\n- mostrar_datos
+  end note
+  Registry --> Main: instancia única
+  deactivate Registry
+
+  Main -> PlantServ: new PlantacionService()
+  activate PlantServ
+  note right of PlantServ
+    Inicializa y registra Pino/Olivo/\nLechuga/Zanahoria en el Registry
+  end note
+  PlantServ --> Main: servicio plantación
+  deactivate PlantServ
+
+  Main -> TrabServ: new TrabajadorService()
+  activate TrabServ
+  TrabServ --> Main: servicio personal
+  deactivate TrabServ
+
+  Main -> RegServ: new RegistroForestalService()
+  activate RegServ
+  RegServ --> Main: servicio registro
+  deactivate RegServ
+end
+
+
+group #LightGreen Crear Tierra y Plantación
+  Main -> TierraServ: crear_tierra_con_plantacion(1, 10000.0, "Agrelo", "Finca del Madero")
+  activate TierraServ
+
+  TierraServ -> Tierra: new Tierra(id=1, sup=10000.0, dom="Agrelo")
+  activate Tierra
+  Tierra --> TierraServ: tierra
+  deactivate Tierra
+
+  TierraServ -> Plantacion: new Plantacion(nombre="Finca del Madero", agua=500, tierra)
+  activate Plantacion
+  Plantacion --> TierraServ: plantación
+  deactivate Plantacion
+
+  TierraServ -> Tierra: set_finca(plantación)
+  Tierra --> TierraServ: ok
+
+  TierraServ --> Main: (tierra, plantación)
+  deactivate TierraServ
+end
+
+group #LightYellow Crear Registro
+  Main -> Registro: new RegistroForestal(1, tierra, plantación, "Juan Perez", 50309233.55)
+  activate Registro
+  Registro --> Main: registro
+  deactivate Registro
+end
+
+
+group #LightCyan Plantar cultivos
+  Main -> PlantServ: plantar(plantación, "Pino", 2)
+  activate PlantServ
+  loop 2 veces
+    PlantServ -> PlantServ: crear_cultivo("Pino") <<Factory>>
+    PlantServ -> Plantacion: agregar_cultivo(pino)
+    return
+  end
+  PlantServ --> Main: plantados Pino=2
+  deactivate PlantServ
+
+  Main -> PlantServ: plantar(plantación, "Lechuga", 3)
+  activate PlantServ
+  loop 3 veces
+    PlantServ -> PlantServ: crear_cultivo("Lechuga") <<Factory>>
+    PlantServ -> Plantacion: agregar_cultivo(lechuga)
+    return
+  end
+  PlantServ --> Main: plantadas Lechuga=3
+  deactivate PlantServ
+end
+
+
+group #HoneyDew Riego manual (2 veces)
+  Main -> PlantServ: regar(plantación)
+  activate PlantServ
+  PlantServ -> Plantacion: get_cultivos()
+  loop por cada cultivo
+    PlantServ -> Registry: absorber_agua(cultivo)
+    activate Registry
+    alt cultivo es Pino
+      Registry -> PinoServ: absorver_agua(pino)
+      activate PinoServ
+      PinoServ --> Registry: litros
+      deactivate PinoServ
+    else cultivo es Lechuga
+      Registry -> LechServ: absorver_agua(lechuga)
+      activate LechServ
+      LechServ --> Registry: litros
+      deactivate LechServ
+    else Olivo/Zanahoria (si existieran)
+      Registry -> OlivoServ: absorver_agua(olivo)
+      Registry -> ZanaServ : absorver_agua(zanahoria)
+    end
+    Registry --> PlantServ: litros_absorbidos
+    deactivate Registry
+    PlantServ -> Plantacion: descontar_agua(litros_absorbidos)
+  end
+  PlantServ --> Main: ok (riego 1)
+  deactivate PlantServ
+
+  Main -> PlantServ: regar(plantación)
+  activate PlantServ
+  PlantServ -> Plantacion: get_cultivos()
+  ... mismo flujo (absorber_agua + descontar_agua) ...
+  PlantServ --> Main: ok (riego 2)
+  deactivate PlantServ
+end
+
+
+group #Lavender Sistema de riego automático
+  Main -> TempTask: start()
+  activate TempTask
+  TempTask --> Main: leyendo T cada 2s
+
+  Main -> HumTask: start()
+  activate HumTask
+  HumTask --> Main: leyendo H cada 3s
+
+  Main -> ControlTask: start(TempTask, HumTask, plantación, PlantServ)
+  activate ControlTask
+  note right of ControlTask
+    Si (8°C..15°C) && (H<50%)\n=> PlantServ.regar(plantación)
+  end note
+
+  loop ciclo de control
+    ControlTask -> TempTask: get_ultima_temperatura()
+    TempTask --> ControlTask: T
+    ControlTask -> HumTask: get_ultima_humedad()
+    HumTask --> ControlTask: H
+
+    alt condición cumplida
+      ControlTask -> PlantServ: regar(plantación)
+      activate PlantServ
+      PlantServ -> Registry: absorber_agua(cultivos…)
+      Registry --> PlantServ: litros_totales
+      PlantServ --> ControlTask: ok
+      deactivate PlantServ
+    else fuera de rango
+      ControlTask -> ControlTask: no regar
+    end
+  end
+
+  Main -> TempTask: detener()
+  TempTask --> Main: ok
+  deactivate TempTask
+
+  Main -> HumTask: detener()
+  HumTask --> Main: ok
+  deactivate HumTask
+
+  Main -> ControlTask: detener()
+  ControlTask --> Main: ok
+  deactivate ControlTask
+end
+
+
+group #LightPink Gestión de trabajadores
+  Main -> Trabajador: new Trabajador(43888734, "Juan Perez", tareas)
+  activate Trabajador
+  Trabajador --> Main: instancia
+  deactivate Trabajador
+
+  Main -> TrabServ: trabajar(trabajador, hoy, "Pala")
+  activate TrabServ
+  TrabServ -> Trabajador: get_apto_medico().esta_apto()
+  alt apto = true
+    TrabServ -> Trabajador: completar_tareas_de_hoy()
+    TrabServ --> Main: True (trabajó)
+  else no apto
+    TrabServ --> Main: False (no trabajó)
+  end
+  deactivate TrabServ
+end
+
+
+group #LightGoldenRodYellow Persistencia
+  Main -> RegServ: persistir(registro)
+  activate RegServ
+  note right of RegServ
+    pickle.dump(registro,\n"data/Juan Perez.dat")
+  end note
+  RegServ --> Main: guardado ok
+
+  Main -> RegServ: leer_registro("Juan Perez")
+  RegServ --> Main: registro_leído
+
+  Main -> RegServ: mostrar_datos(registro_leído)
+  RegServ --> Main: imprime resumen
+  deactivate RegServ
+end
+
+
+Main --> Usuario: Programa completado exitosamente
+deactivate Main
+
+@enduml
